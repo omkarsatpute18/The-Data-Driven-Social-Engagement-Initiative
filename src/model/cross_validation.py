@@ -1,266 +1,199 @@
-import pandas as pd
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 
-from sklearn.model_selection import StratifiedKFold, cross_validate
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-from sklearn.linear_model import LogisticRegression
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
-
-
-# ============================================================
-# LOAD DATA
-# ============================================================
-
-train_df = pd.read_csv("data/processed/train_data.csv")
-test_df = pd.read_csv("data/processed/test_data.csv")
-
-# Combine training and testing data only for cross-validation
-# This is acceptable because CV will create fresh validation folds.
-full_df = pd.concat(
-    [train_df, test_df],
-    ignore_index=True
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import make_scorer, precision_score, recall_score, f1_score
+from sklearn.model_selection import (
+    StratifiedKFold,
+    cross_validate,
+    train_test_split,
 )
-
-X = full_df.drop(columns=["viral"])
-y = full_df["viral"]
-
-print("Dataset shape:", X.shape)
-
-print("\nTarget distribution:")
-print(y.value_counts())
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
-# ============================================================
-# DEFINE MODELS
-# ============================================================
+ROOT = Path(__file__).resolve().parents[2]
 
-logistic_model = Pipeline([
-    (
-        "scaler",
-        StandardScaler()
-    ),
-    (
-        "model",
-        LogisticRegression(
-            max_iter=2000,
-            class_weight="balanced",
-            random_state=42
-        )
-    )
-])
+DATA_PATH = ROOT / "data/processed/ml_features.csv"
+REPORT_PATH = ROOT / "reports/cross_validation_comparison.csv"
 
+df = pd.read_csv(DATA_PATH)
 
-random_forest_model = RandomForestClassifier(
-    n_estimators=300,
-    max_depth=8,
-    min_samples_leaf=3,
-    class_weight="balanced",
+X = df.drop(columns=["video_id", "title", "viral"])
+y = df["viral"]
+
+# Reproduce the existing train/test split.
+# Cross-validation uses only the training partition.
+
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=0.20,
     random_state=42,
-    n_jobs=-1
+    stratify=y,
 )
 
+categorical_features = ["topic", "publish_day"]
 
-# ============================================================
-# STRATIFIED K-FOLD
-# ============================================================
+numeric_features = [
+    "publish_hour",
+    "publish_day_num",
+    "is_weekend",
+    "title_length",
+    "title_word_count",
+    "question_mark_count",
+    "exclamation_mark_count",
+    "digit_count",
+    "uppercase_count",
+    "has_question",
+    "has_exclamation",
+    "has_number",
+]
+
+
+def build_preprocessor():
+    return ColumnTransformer([
+        (
+            "numeric",
+            SimpleImputer(strategy="median"),
+            numeric_features,
+        ),
+        (
+            "categorical",
+            Pipeline([
+                (
+                    "imputer",
+                    SimpleImputer(strategy="most_frequent"),
+                ),
+                (
+                    "encoder",
+                    OneHotEncoder(
+                        handle_unknown="ignore",
+                        sparse_output=False,
+                    ),
+                ),
+            ]),
+            categorical_features,
+        ),
+    ])
+
+
+models = {
+    "Logistic Regression": Pipeline([
+        ("preprocessor", build_preprocessor()),
+        ("scaler", StandardScaler()),
+        (
+            "model",
+            LogisticRegression(
+                max_iter=2000,
+                class_weight="balanced",
+                random_state=42,
+            ),
+        ),
+    ]),
+
+    "Random Forest": Pipeline([
+        ("preprocessor", build_preprocessor()),
+        (
+            "model",
+            RandomForestClassifier(
+                n_estimators=300,
+                max_depth=8,
+                min_samples_leaf=3,
+                class_weight="balanced",
+                random_state=42,
+                n_jobs=-1,
+            ),
+        ),
+    ]),
+}
+
 
 cv = StratifiedKFold(
     n_splits=5,
     shuffle=True,
-    random_state=42
+    random_state=42,
 )
 
-
-# ============================================================
-# EVALUATION METRICS
-# ============================================================
-
 scoring = {
-    "accuracy": "accuracy",
-    "precision": "precision",
-    "recall": "recall",
-    "f1": "f1",
-    "roc_auc": "roc_auc",
-    "pr_auc": "average_precision"
+    "Accuracy": "accuracy",
+    "Precision": make_scorer(
+        precision_score, zero_division=0
+    ),
+    "Recall": make_scorer(
+        recall_score, zero_division=0
+    ),
+    "F1": make_scorer(
+        f1_score, zero_division=0
+    ),
+    "ROC-AUC": "roc_auc",
+    "PR-AUC": "average_precision",
 }
 
 
-# ============================================================
-# LOGISTIC REGRESSION CV
-# ============================================================
+print("=" * 60)
+print("LEAKAGE-SAFE CROSS-VALIDATION")
+print("=" * 60)
 
-print("\n========================================")
-print("LOGISTIC REGRESSION CROSS-VALIDATION")
-print("========================================")
+print("Training records:", len(X_train))
+print("Reserved test records:", len(X_test))
 
-logistic_cv = cross_validate(
-    logistic_model,
-    X,
-    y,
-    cv=cv,
-    scoring=scoring,
-    n_jobs=-1
-)
+print("\nTraining class distribution:")
+print(y_train.value_counts())
 
 
-# ============================================================
-# RANDOM FOREST CV
-# ============================================================
+comparison = []
 
-print("\n========================================")
-print("RANDOM FOREST CROSS-VALIDATION")
-print("========================================")
+for name, model in models.items():
 
-rf_cv = cross_validate(
-    random_forest_model,
-    X,
-    y,
-    cv=cv,
-    scoring=scoring,
-    n_jobs=-1
-)
+    results = cross_validate(
+        model,
+        X_train,
+        y_train,
+        cv=cv,
+        scoring=scoring,
+        n_jobs=1,
+        error_score="raise",
+    )
 
-
-# ============================================================
-# FUNCTION TO SUMMARIZE RESULTS
-# ============================================================
-
-def summarize_cv(name, results):
+    row = {"Model": name}
 
     print(f"\n========== {name} ==========")
 
-    summary = {}
-
-    for metric in scoring.keys():
+    for metric in scoring:
 
         values = results[f"test_{metric}"]
 
-        mean_value = np.mean(values)
-        std_value = np.std(values)
+        mean = float(np.mean(values))
+        std = float(np.std(values))
 
-        summary[metric] = {
-            "mean": mean_value,
-            "std": std_value
-        }
+        row[f"{metric} Mean"] = mean
+        row[f"{metric} Std"] = std
 
-        print(
-            f"{metric.upper():10s}: "
-            f"{mean_value:.4f} ± {std_value:.4f}"
-        )
+        print(f"{metric:10s}: {mean:.4f} +/- {std:.4f}")
 
-    return summary
+    comparison.append(row)
 
 
-# ============================================================
-# SUMMARIZE BOTH MODELS
-# ============================================================
+comparison_df = pd.DataFrame(comparison)
 
-logistic_summary = summarize_cv(
-    "LOGISTIC REGRESSION",
-    logistic_cv
+REPORT_PATH.parent.mkdir(
+    parents=True,
+    exist_ok=True,
 )
 
-rf_summary = summarize_cv(
-    "RANDOM FOREST",
-    rf_cv
+comparison_df.to_csv(
+    REPORT_PATH,
+    index=False,
 )
 
+print("\n========== MODEL COMPARISON ==========")
+print(comparison_df.to_string(index=False))
 
-# ============================================================
-# CREATE COMPARISON TABLE
-# ============================================================
-
-comparison = pd.DataFrame({
-
-    "Model": [
-        "Logistic Regression",
-        "Random Forest"
-    ],
-
-    "Accuracy Mean": [
-        logistic_summary["accuracy"]["mean"],
-        rf_summary["accuracy"]["mean"]
-    ],
-
-    "Accuracy Std": [
-        logistic_summary["accuracy"]["std"],
-        rf_summary["accuracy"]["std"]
-    ],
-
-    "Precision Mean": [
-        logistic_summary["precision"]["mean"],
-        rf_summary["precision"]["mean"]
-    ],
-
-    "Precision Std": [
-        logistic_summary["precision"]["std"],
-        rf_summary["precision"]["std"]
-    ],
-
-    "Recall Mean": [
-        logistic_summary["recall"]["mean"],
-        rf_summary["recall"]["mean"]
-    ],
-
-    "Recall Std": [
-        logistic_summary["recall"]["std"],
-        rf_summary["recall"]["std"]
-    ],
-
-    "F1 Mean": [
-        logistic_summary["f1"]["mean"],
-        rf_summary["f1"]["mean"]
-    ],
-
-    "F1 Std": [
-        logistic_summary["f1"]["std"],
-        rf_summary["f1"]["std"]
-    ],
-
-    "ROC-AUC Mean": [
-        logistic_summary["roc_auc"]["mean"],
-        rf_summary["roc_auc"]["mean"]
-    ],
-
-    "ROC-AUC Std": [
-        logistic_summary["roc_auc"]["std"],
-        rf_summary["roc_auc"]["std"]
-    ],
-
-    "PR-AUC Mean": [
-        logistic_summary["pr_auc"]["mean"],
-        rf_summary["pr_auc"]["mean"]
-    ],
-
-    "PR-AUC Std": [
-        logistic_summary["pr_auc"]["std"],
-        rf_summary["pr_auc"]["std"]
-    ]
-})
-
-
-# ============================================================
-# PRINT COMPARISON
-# ============================================================
-
-print("\n========================================")
-print("CROSS-VALIDATION MODEL COMPARISON")
-print("========================================")
-
-print(
-    comparison.to_string(index=False)
-)
-
-
-# ============================================================
-# SAVE RESULTS
-# ============================================================
-
-comparison.to_csv(
-    "reports/cross_validation_comparison.csv",
-    index=False
-)
-
-print("\nCross-validation results saved to:")
-print("reports/cross_validation_comparison.csv")
+print("\nReport saved to:", REPORT_PATH)
+print("Cross-validation completed successfully.")

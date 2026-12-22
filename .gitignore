@@ -2,3 +2,6 @@ The Data-Driven Social Engagement Initiative.zip
 The Data-Driven Social Engagement Initiative.zip
 
 .env
+
+__pycache__/
+*.py[cod]
