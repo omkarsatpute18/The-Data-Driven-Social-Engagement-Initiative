@@ -89,7 +89,7 @@
         <div class="panel-head">
             <div>
                 <span class="section-kicker">TOP PREDICTIONS</span>
-                <h3>Highest viral probability</h3>
+                <h3>Highest historical model scores</h3>
             </div>
             <a class="panel-link" href="{{ url_for('content') }}">Explore content →</a>
         </div>
@@ -101,7 +101,7 @@
                     <strong>{{ row.title }}</strong>
                     <small>{{ row.topic }}</small>
                 </div>
-                <div class="prob">{{ "%.0f"|format((row.viral_probability|float) * 100) }}%</div>
+                <div class="prob">{{ "%.0f"|format((row.viral_probability|float) * 100) }}/100</div>
             </div>
         {% endfor %}
         </div>

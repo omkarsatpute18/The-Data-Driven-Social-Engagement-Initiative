@@ -19,7 +19,7 @@
             <span class="badge high">Strategy</span>
         </div>
         <h3>{{ row.recommended_topic }}</h3>
-        <div class="probability">{{ "%.0f"|format((row.expected_viral_probability|float) * 100) }}<small>% expected probability score</small></div>
+        <div class="probability">{{ "%.0f"|format((row.expected_viral_probability|float) * 100) }}<small>/100 historical model score</small></div>
         <div class="rec-details">
             <div><span>Format</span><strong>{{ row.recommended_format }}</strong></div>
             <div><span>Length</span><strong>{{ row.recommended_length }}</strong></div>
@@ -55,6 +55,6 @@
 </section>
 
 <div class="method-note large-note">
-    <strong>Important:</strong> These recommendations are analytical decision-support signals. The topic score is a transparent heuristic and the viral probability is a model score, not a guarantee of future performance.
+    <strong>Important:</strong> These recommendations are analytical decision-support signals. Topic scores are exploratory heuristics. Historical model scores are not calibrated probabilities of future performance.
 </div>
 {% endblock %}
